@@ -18,8 +18,15 @@ if {![string match "*Complete*" $status]} {
   error "implementation failed: $status"
 }
 
-set hw_dir [file dirname $xpr]
-set board_dir [file dirname $hw_dir]
+set board_dir [file dirname [file dirname $xpr]]
+set reports_dir [file join $board_dir reports]
+file mkdir $reports_dir
+open_run impl_1
+report_timing_summary -max_paths 10 -routable_nets -report_unconstrained \
+  -file [file join $reports_dir timing_summary.rpt] -warn_on_violation
+report_utilization -file [file join $reports_dir utilization_summary.rpt]
+puts "BUILD_HW_REPORTS $reports_dir"
+
 set xsa_dir [file join $board_dir xsa]
 file mkdir $xsa_dir
 set xsa_file [file join $xsa_dir qec_alinx_4ev.xsa]

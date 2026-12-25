@@ -28,15 +28,26 @@ typedef struct { uint64_t correction; uint32_t prediction; } model_result_t;
 /* C reference oracle for the current d=3, ROUNDS=1 bitstream. */
 static model_result_t model_decode(uint64_t syndrome)
 {
-    model_result_t r;
-    switch (syndrome & 0xFU) {
-    case 0x00U: r.correction = 0x000U; r.prediction = 0U; break;
-    case 0x06U: r.correction = 0x010U; r.prediction = 0U; break;
-    case 0x08U: r.correction = 0x004U; r.prediction = 1U; break;
-    case 0x02U: r.correction = 0x001U; r.prediction = 1U; break;
-    default: r.correction = 0U; r.prediction = 0xFFFFFFFFU; break;
-    }
-    return r;
+    /* All 16 syndromes, from the RTL simulation of commit a76cdba, which matches model/qec_model.py. */
+    static const model_result_t table[16] = {
+        /* 0x0 */ {0x000U, 0U},
+        /* 0x1 */ {0x040U, 0U},
+        /* 0x2 */ {0x001U, 1U},
+        /* 0x3 */ {0x008U, 0U},
+        /* 0x4 */ {0x080U, 0U},
+        /* 0x5 */ {0x0C0U, 0U},
+        /* 0x6 */ {0x010U, 0U},
+        /* 0x7 */ {0x0C1U, 1U},
+        /* 0x8 */ {0x004U, 1U},
+        /* 0x9 */ {0x044U, 1U},
+        /* 0xA */ {0x005U, 0U},
+        /* 0xB */ {0x00CU, 1U},
+        /* 0xC */ {0x020U, 0U},
+        /* 0xD */ {0x060U, 0U},
+        /* 0xE */ {0x085U, 0U},
+        /* 0xF */ {0x028U, 0U},
+    };
+    return table[syndrome & 0xFU];
 }
 
 static uint32_t qec_read(uint32_t offset) { return Xil_In32(QEC_BASE + offset); }
@@ -117,6 +128,54 @@ static int run_case(XAxiDma *dma, uint64_t syndrome)
     return pass;
 }
 
+/* All 16 syndromes in one transfer. The DMA raises TLAST once, so this only works with the MM2S framer. */
+static int run_batch(XAxiDma *dma)
+{
+    static uint64_t input[16] __attribute__((aligned(64)));
+    static uint64_t output[32] __attribute__((aligned(64)));
+    uint32_t i, good = 0U;
+    int status, tx_done = 0, rx_done = 0;
+
+    for (i = 0U; i < 16U; ++i) input[i] = i;
+    for (i = 0U; i < 32U; ++i) output[i] = UINT64_MAX;
+    Xil_DCacheFlushRange((UINTPTR)input, sizeof(input));
+    Xil_DCacheFlushRange((UINTPTR)output, sizeof(output));
+
+    qec_write(QEC_CTRL, 0U);
+    if (!wait_qec_idle()) return 0;
+    qec_write(QEC_CTRL, QEC_CTRL_CLEAR);
+    qec_write(QEC_BATCH_LEN, 16U);
+
+    status = XAxiDma_SimpleTransfer(dma, (UINTPTR)output, sizeof(output),
+                                    XAXIDMA_DEVICE_TO_DMA);
+    if (status != XST_SUCCESS) { xil_printf("S2MM setup failed: %d\r\n", status); return 0; }
+    qec_write(QEC_CTRL, QEC_CTRL_ENABLE);
+    status = XAxiDma_SimpleTransfer(dma, (UINTPTR)input, sizeof(input),
+                                    XAXIDMA_DMA_TO_DEVICE);
+    if (status != XST_SUCCESS) {
+        xil_printf("MM2S setup failed: %d\r\n", status);
+        qec_write(QEC_CTRL, 0U);
+        return 0;
+    }
+
+    for (i = 0U; i < 100000000U; ++i) {
+        tx_done = !XAxiDma_Busy(dma, XAXIDMA_DMA_TO_DEVICE);
+        rx_done = !XAxiDma_Busy(dma, XAXIDMA_DEVICE_TO_DMA);
+        if (tx_done && rx_done) break;
+    }
+    Xil_DCacheInvalidateRange((UINTPTR)output, sizeof(output));
+    qec_write(QEC_CTRL, 0U);
+
+    for (i = 0U; i < 16U; ++i) {
+        model_result_t expected = model_decode(i);
+        if (((uint32_t)output[2U * i] & 7U) == expected.prediction &&
+            output[2U * i + 1U] == expected.correction) ++good;
+    }
+    xil_printf("BATCH of 16 in one transfer: %d of 16 right %s\r\n", (int)good,
+               (tx_done && rx_done && good == 16U) ? "PASS" : "FAIL");
+    return tx_done && rx_done && good == 16U;
+}
+
 int main(void)
 {
 #ifndef XPAR_XAXIDMA_0_BASEADDR
@@ -125,7 +184,6 @@ int main(void)
 #else
     XAxiDma dma;
     XAxiDma_Config *config;
-    static const uint64_t tests[] = {0x00U, 0x06U, 0x08U, 0x02U};
     unsigned i;
     int status, pass = 1;
 
@@ -140,9 +198,11 @@ int main(void)
     XAxiDma_Reset(&dma);
     while (!XAxiDma_ResetIsDone(&dma)) { }
 
-    // if (!check_qec_identity()) { xil_printf("QEC identity/configuration check FAILED\r\n"); return 2; }
-    for (i = 0U; i < sizeof(tests) / sizeof(tests[0]); ++i)
-        pass = run_case(&dma, tests[i]) && pass;
+    /* Reported, not fatal: the log then shows which build was tested. */
+    xil_printf("identity: %s\r\n", check_qec_identity() ? "PASS" : "FAIL");
+    for (i = 0U; i < 16U; ++i)
+        pass = run_case(&dma, i) && pass;
+    pass = run_batch(&dma) && pass;
     qec_write(QEC_CTRL, 0U);
     xil_printf("qec_hw_test: %s\r\n", pass ? "PASS" : "FAIL");
     return pass ? 0 : 3;

@@ -14,6 +14,8 @@ hw/vivado_pid*.str
 # Generated reports and hardware exports.
 reports/
 xsa/
+!xsa/
+!xsa/.gitkeep
 *.bit
 *.bin
 *.elf
@@ -25,6 +27,7 @@ xsa/
 # Vitis workspace products. Keep only the application source and metadata that
 # are intentionally maintained in the repository.
 sw/vitis_workspace/*
+!sw/vitis_workspace/.gitkeep
 !sw/vitis_workspace/hello_world/
 sw/vitis_workspace/hello_world/*
 !sw/vitis_workspace/hello_world/src/
