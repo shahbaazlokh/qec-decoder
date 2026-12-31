@@ -11,8 +11,8 @@ This directory contains the Vivado project, block design scripts, and standalone
 Source the matching Xilinx environment before building:
 
 ```sh
-source /media/shahbaaz/xpg_s70_nvme/xilinx_2025_1/2025.1/Vivado/settings64.sh
-source /media/shahbaaz/xpg_s70_nvme/xilinx_2025_1/2025.1/Vitis/settings64.sh
+source /path/to/Xilinx/2025.1/Vivado/settings64.sh
+source /path/to/Xilinx/2025.1/Vitis/settings64.sh
 ```
 
 The Makefile uses `vivado` and `vitis` from `PATH`. Override either tool only when necessary:
